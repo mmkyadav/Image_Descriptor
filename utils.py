@@ -109,3 +109,108 @@ def describe_image(image_bytes: bytes, mime_type: str, user_prompt: str = "", mo
             
         except Exception as e:
             raise RuntimeError(f"Gemini API call failed: {str(e)}")
+
+EVALUATOR_SYSTEM_PROMPT = """You are an expert AI evaluator. Your task is to compare an AI-generated description of an image with a human-curated ground truth description.
+You must assess how accurate, complete, and aligned the generated description is relative to the ground truth.
+
+Evaluate the generated description on a scale from 1 to 10:
+- 10: Flawless description. Perfectly accurate, covers all key elements in the ground truth, and maintains correct context.
+- 7-9: Good description. Mostly accurate with minor omissions or slight phrasing differences, but captures the core subject and context correctly.
+- 4-6: Mediocre description. Misses several key elements, contains minor inaccuracies, or has incorrect composition details.
+- 1-3: Poor description. Completely inaccurate, describes the wrong subjects, or has massive hallucinations.
+
+You must return your evaluation strictly in the following JSON format:
+{
+  "score": <integer_between_1_and_10>,
+  "reasoning": "<concise_one_sentence_reasoning>"
+}
+
+Do not include any other text, markdown backticks (like ```json), or introductions in your response. Just return the raw JSON object.
+"""
+
+def evaluate_description(ground_truth: str, generated: str, model_name: str = None) -> dict:
+    import json
+    import requests
+    
+    api_key = os.getenv("OPENROUTER_API_KEY")
+    if not api_key:
+        raise ValueError("OPENROUTER_API_KEY is not set. Please set it in your .env file.")
+        
+    if not model_name:
+        model_name = os.getenv("OPENROUTER_MODEL", "meta-llama/llama-3-8b-instruct:free")
+        
+    # Map native Gemini model names to OpenRouter identifiers
+    if model_name in ["gemini-1.5-flash", "gemini-2.5-flash", "gemini-1.5-flash-image", "gemini-2.5-flash-image"]:
+        model_name = "google/gemini-2.5-flash"
+    elif model_name in ["gemini-1.5-pro", "gemini-2.5-pro"]:
+        model_name = "google/gemini-2.5-pro"
+    elif "/" not in model_name and model_name.startswith("gemini-"):
+        model_name = f"google/{model_name}"
+        
+    max_retries = 4
+    base_wait = 12.0
+    
+    prompt = f"Ground Truth Description: {ground_truth}\n\nGenerated Description: {generated}\n\nEvaluate the generated description relative to the ground truth and return the JSON evaluation."
+    
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": "http://localhost:8501", 
+        "X-Title": "Image Summary Evaluator"
+    }
+    
+    payload = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": EVALUATOR_SYSTEM_PROMPT},
+            {"role": "user", "content": prompt}
+        ],
+        "temperature": 0.1,
+        "max_tokens": 1000,
+        "response_format": {"type": "json_object"}
+    }
+    
+    for attempt in range(max_retries):
+        try:
+            response = requests.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers=headers,
+                json=payload,
+                timeout=60
+            )
+            
+            if response.status_code == 200:
+                res_json = response.json()
+                choices = res_json.get("choices", [])
+                if not choices:
+                    return {"score": 1, "reasoning": "Error: Empty choices returned from OpenRouter."}
+                
+                content = choices[0].get("message", {}).get("content", "").strip()
+                if not content:
+                    return {"score": 1, "reasoning": "Error: Empty content returned from OpenRouter."}
+                    
+                # Clean markdown backticks if any
+                if content.startswith("```"):
+                    content = re.sub(r"^```(?:json)?\n", "", content)
+                    content = re.sub(r"\n```$", "", content)
+                    
+                evaluation = json.loads(content)
+                return evaluation
+                
+            elif response.status_code == 429:
+                if attempt == max_retries - 1:
+                    raise RuntimeError(f"OpenRouter rate limit exceeded after {max_retries} attempts.")
+                print(f"\n[WARNING] OpenRouter rate limit (429) hit. Waiting {base_wait}s before retrying (Attempt {attempt + 1}/{max_retries})...")
+                time.sleep(base_wait)
+                
+            else:
+                err_text = response.text
+                raise RuntimeError(f"OpenRouter API error: {response.status_code} - {err_text}")
+                
+        except Exception as e:
+            if attempt == max_retries - 1:
+                raise RuntimeError(f"Evaluator API call failed: {str(e)}")
+            print(f"\n[WARNING] API call error: {str(e)}. Waiting {base_wait}s before retrying (Attempt {attempt + 1}/{max_retries})...")
+            time.sleep(base_wait)
+            
+    return {"score": 1, "reasoning": "ERROR: Evaluation failed."}

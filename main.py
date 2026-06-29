@@ -1,5 +1,6 @@
 import os
 import sys
+from typing import Optional
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -11,7 +12,7 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
-from utils import describe_image
+from utils import describe_image, evaluate_description
 
 app = FastAPI(
     title="LLM Image Describer Backend",
@@ -55,7 +56,7 @@ async def health():
 async def analyze_image(
     file: UploadFile = File(...),
     prompt: str = Form(""),
-    model_override: str = Form(None)
+    model_override: Optional[str] = Form(None)
 ):
     # Validate file type
     content_type = file.content_type
@@ -98,5 +99,34 @@ async def analyze_image(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"An unexpected error occurred: {str(e)}")
 
+class EvaluationRequest(BaseModel):
+    ground_truth: str
+    generated: str
+    model_override: Optional[str] = "gemini-1.5-flash"
+
+@app.post("/evaluate", tags=["Evaluation"])
+async def evaluate(req: EvaluationRequest):
+    # Check if API key is configured
+    if not os.getenv("GEMINI_API_KEY"):
+        raise HTTPException(
+            status_code=500,
+            detail="GEMINI_API_KEY is not configured on the backend. Please check the backend .env file."
+        )
+    try:
+        model_name = req.model_override or "gemini-1.5-flash"
+        res = evaluate_description(
+            ground_truth=req.ground_truth,
+            generated=req.generated,
+            model_name=model_name
+        )
+        return res
+    except ValueError as val_err:
+        raise HTTPException(status_code=400, detail=str(val_err))
+    except RuntimeError as run_err:
+        raise HTTPException(status_code=502, detail=str(run_err))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"An unexpected error occurred: {str(e)}")
+
 if __name__ == "__main__":
-    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)
+    port = int(os.getenv("PORT", 8001))
+    uvicorn.run("main:app", host="127.0.0.1", port=port, reload=True)
