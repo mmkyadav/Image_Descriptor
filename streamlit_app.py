@@ -317,64 +317,87 @@ with tab2:
                 
                 for idx, file_obj in enumerate(uploaded_files, 1):
                     filename = file_obj.name
+                    mime_type = file_obj.type
                     
-                    status_text.write(f"🔄 Processing image [{idx}/{total_files}]: **{filename}**...")
-                    progress_bar.progress(idx / total_files)
+                    success = False
+                    rate_limit_attempts = 0
+                    max_rate_limit_retries = 5
                     
-                    try:
-                        # Display active image
-                        file_obj.seek(0)
-                        image_bytes = file_obj.read()
-                        image = Image.open(io.BytesIO(image_bytes))
-                        active_img_placeholder.image(image, use_container_width=True, caption=filename)
+                    # Display active image
+                    file_obj.seek(0)
+                    image_bytes = file_obj.read()
+                    image = Image.open(io.BytesIO(image_bytes))
+                    active_img_placeholder.image(image, use_container_width=True, caption=filename)
+                    
+                    while not success and rate_limit_attempts < max_rate_limit_retries:
+                        retry_suffix = f" (Retry {rate_limit_attempts})" if rate_limit_attempts > 0 else ""
+                        status_text.write(f"🔄 Processing image [{idx}/{total_files}]: **{filename}**{retry_suffix}...")
+                        progress_bar.progress(idx / total_files)
                         active_summary_placeholder.markdown("*(Analyzing...)*")
                         
-                        # Prepare payload
-                        files = {
-                            "file": (filename, image_bytes, file_obj.type)
-                        }
-                        data = {
-                            "prompt": "",
-                            "model_override": selected_model
-                        }
-                        
-                        # Call API
-                        response = requests.post(
-                            f"{BACKEND_URL}/describe",
-                            files=files,
-                            data=data,
-                            timeout=60
-                        )
-                        
-                        if response.status_code == 200:
-                            result = response.json()
-                            summary = result.get("description", "").strip()
-                            active_summary_placeholder.markdown(f'<div class="report-card">{summary}</div>', unsafe_allow_html=True)
+                        try:
+                            # Prepare payload
+                            files = {
+                                "file": (filename, image_bytes, mime_type)
+                            }
+                            data = {
+                                "prompt": "",
+                                "model_override": selected_model
+                            }
                             
-                            # Append to session results
+                            # Call API
+                            response = requests.post(
+                                f"{BACKEND_URL}/describe",
+                                files=files,
+                                data=data,
+                                timeout=60
+                            )
+                            
+                            if response.status_code == 200:
+                                result = response.json()
+                                summary = result.get("description", "").strip()
+                                active_summary_placeholder.markdown(f'<div class="report-card">{summary}</div>', unsafe_allow_html=True)
+                                
+                                # Append to session results
+                                st.session_state.batch_results.append({
+                                    "Image Name": filename,
+                                    "Description": summary
+                                })
+                                success_count += 1
+                                success = True
+                            else:
+                                err_msg = response.json().get("detail", "Server error")
+                                
+                                # Check if it is a 429 rate limit error
+                                is_rate_limit = response.status_code == 502 and ("429" in err_msg or "rate limit" in err_msg.lower() or "ResourceExhausted" in err_msg)
+                                
+                                if is_rate_limit:
+                                    rate_limit_attempts += 1
+                                    status_text.warning(f"⚠️ Rate limit hit. Halting for 60 seconds (Attempt {rate_limit_attempts}/{max_rate_limit_retries})...")
+                                    time.sleep(60.0)
+                                else:
+                                    active_summary_placeholder.error(f"Failed: {err_msg}")
+                                    st.session_state.batch_results.append({
+                                        "Image Name": filename,
+                                        "Description": f"ERROR: {err_msg}"
+                                    })
+                                    success = True # Stop retrying since it's a different error
+                                
+                        except Exception as e:
+                            active_summary_placeholder.error(f"Failed: {str(e)}")
                             st.session_state.batch_results.append({
                                 "Image Name": filename,
-                                "Description": summary
+                                "Description": f"ERROR: {str(e)}"
                             })
-                            success_count += 1
-                        else:
-                            err_msg = response.json().get("detail", "Server error")
-                            active_summary_placeholder.error(f"Failed: {err_msg}")
-                            st.session_state.batch_results.append({
-                                "Image Name": filename,
-                                "Description": f"ERROR: {err_msg}"
-                            })
+                            success = True # Stop retrying
                             
-                    except Exception as e:
-                        active_summary_placeholder.error(f"Failed: {str(e)}")
-                        st.session_state.batch_results.append({
-                            "Image Name": filename,
-                            "Description": f"ERROR: {str(e)}"
-                        })
-                        
                     # Update active results table
                     df_results = pd.DataFrame(st.session_state.batch_results)
                     table_placeholder.dataframe(df_results, use_container_width=True)
+                    
+                    # Introduce a rate-limiting delay between files to respect the 5 RPM free tier limit
+                    if idx < total_files and success:
+                        time.sleep(12.0)
                 
                 status_text.success(f"🎉 Batch processing complete! {success_count}/{total_files} processed successfully.")
                 

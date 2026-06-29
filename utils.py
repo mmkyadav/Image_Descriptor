@@ -58,33 +58,54 @@ def describe_image(image_bytes: bytes, mime_type: str, user_prompt: str = "", mo
     if not model_name:
         model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
         
-    try:
-        model = genai.GenerativeModel(
-            model_name=model_name,
-            system_instruction=SYSTEM_PROMPT,
-            generation_config={"temperature": 0.3}
-        )
-        
-        # Prepare multimodal request parts
-        image_part = {
-            "mime_type": mime_type,
-            "data": image_bytes
-        }
-        
-        prompt_parts = [image_part]
-        
-        # Add user instructions if provided, or default instructing request
-        if user_prompt.strip():
-            prompt_parts.append(user_prompt)
-        else:
-            prompt_parts.append("Analyze this image according to your system instructions.")
+    max_retries = 4
+    base_wait = 12.0
+    
+    for attempt in range(max_retries):
+        try:
+            model = genai.GenerativeModel(
+                model_name=model_name,
+                system_instruction=SYSTEM_PROMPT,
+                generation_config={"temperature": 0.3}
+            )
             
-        response = model.generate_content(prompt_parts)
-        
-        if not response.text:
-            return "Error: Gemini returned an empty response. Verify if the model was blocked or failed."
+            # Prepare multimodal request parts
+            image_part = {
+                "mime_type": mime_type,
+                "data": image_bytes
+            }
             
-        return response.text
-        
-    except Exception as e:
-        raise RuntimeError(f"Gemini API call failed: {str(e)}")
+            prompt_parts = [image_part]
+            
+            # Add user instructions if provided, or default instructing request
+            if user_prompt.strip():
+                prompt_parts.append(user_prompt)
+            else:
+                prompt_parts.append("Analyze this image according to your system instructions.")
+                
+            response = model.generate_content(prompt_parts)
+            
+            if not response.text:
+                return "Error: Gemini returned an empty response. Verify if the model was blocked or failed."
+                
+            return response.text
+            
+        except exceptions.ResourceExhausted as e:
+            if attempt == max_retries - 1:
+                raise RuntimeError(f"Gemini API rate limit exceeded after {max_retries} attempts: {str(e)}")
+            
+            # Parse requested retry time from the message, e.g. "Please retry in 4.975731812s."
+            wait_time = base_wait
+            match = re.search(r"Please retry in ([\d\.]+)s", str(e))
+            if match:
+                try:
+                    wait_time = float(match.group(1)) + 1.0  # Add 1s safety buffer
+                except ValueError:
+                    pass
+            
+            # Print to stdout for backend logging
+            print(f"\n[WARNING] Rate limit (429) hit. Waiting {wait_time:.2f}s before retrying (Attempt {attempt + 1}/{max_retries})...")
+            time.sleep(wait_time)
+            
+        except Exception as e:
+            raise RuntimeError(f"Gemini API call failed: {str(e)}")

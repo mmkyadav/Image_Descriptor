@@ -84,49 +84,71 @@ def run_batch_summarizer(folder_path: str, output_csv: str = "image_descriptions
         filepath = os.path.join(folder_path, filename)
         mime_type = get_image_mime_type(filename)
         
-        print(f"[{index}/{len(image_files)}] Processing '{filename}'...", end="", flush=True)
+        success = False
+        rate_limit_attempts = 0
+        max_rate_limit_retries = 5
 
-        try:
-            with open(filepath, 'rb') as img_data:
-                # Prepare POST multipart request
-                files_payload = {
-                    "file": (filename, img_data, mime_type)
-                }
-                data_payload = {
-                    "prompt": "" # Keep blank to get standard 3-5 sentence summary
-                }
+        while not success and rate_limit_attempts < max_rate_limit_retries:
+            retry_suffix = f" (Retry {rate_limit_attempts})" if rate_limit_attempts > 0 else ""
+            print(f"[{index}/{len(image_files)}] Processing '{filename}'{retry_suffix}...", end="", flush=True)
 
-                response = requests.post(
-                    f"{BACKEND_URL}/describe",
-                    files=files_payload,
-                    data=data_payload,
-                    timeout=60 # Generous timeout for high-resolution images
-                )
+            try:
+                with open(filepath, 'rb') as img_data:
+                    # Prepare POST multipart request
+                    files_payload = {
+                        "file": (filename, img_data, mime_type)
+                    }
+                    data_payload = {
+                        "prompt": "" # Keep blank to get standard 3-5 sentence summary
+                    }
 
-                if response.status_code == 200:
-                    result = response.json()
-                    summary_text = result.get("description", "").strip()
+                    response = requests.post(
+                        f"{BACKEND_URL}/describe",
+                        files=files_payload,
+                        data=data_payload,
+                        timeout=60 # Generous timeout for high-resolution images
+                    )
 
-                    # Save immediately to CSV
-                    with open(output_csv, mode='a', newline='', encoding='utf-8') as f_csv:
-                        writer = csv.writer(f_csv)
-                        writer.writerow([filename, summary_text])
+                    if response.status_code == 200:
+                        result = response.json()
+                        summary_text = result.get("description", "").strip()
 
-                    print(" [SUCCESS]")
-                    success_count += 1
-                else:
-                    err_msg = response.json().get("detail", "Server error")
-                    print(f" [FAILED] (Backend Error: {err_msg})")
-                    # Log failed status to keep entry
-                    with open(output_csv, mode='a', newline='', encoding='utf-8') as f_csv:
-                        writer = csv.writer(f_csv)
-                        writer.writerow([filename, f"ERROR: Failed to describe image. {err_msg}"])
-        
-        except Exception as e:
-            print(f" [FAILED] (Connection/Read Error: {str(e)})")
-            with open(output_csv, mode='a', newline='', encoding='utf-8') as f_csv:
-                writer = csv.writer(f_csv)
-                writer.writerow([filename, f"ERROR: Connection/Read error. {str(e)}"])
+                        # Save immediately to CSV
+                        with open(output_csv, mode='a', newline='', encoding='utf-8') as f_csv:
+                            writer = csv.writer(f_csv)
+                            writer.writerow([filename, summary_text])
+
+                        print(" [SUCCESS]")
+                        success_count += 1
+                        success = True
+                    else:
+                        err_msg = response.json().get("detail", "Server error")
+                        
+                        # Check if it is a 429 rate limit error
+                        is_rate_limit = response.status_code == 502 and ("429" in err_msg or "rate limit" in err_msg.lower() or "ResourceExhausted" in err_msg)
+                        
+                        if is_rate_limit:
+                            rate_limit_attempts += 1
+                            print(f"\n[WARNING] Rate limit hit. Halting for 60 seconds (Attempt {rate_limit_attempts}/{max_rate_limit_retries})...")
+                            time.sleep(60.0)
+                        else:
+                            print(f" [FAILED] (Backend Error: {err_msg})")
+                            # Log failed status to keep entry
+                            with open(output_csv, mode='a', newline='', encoding='utf-8') as f_csv:
+                                writer = csv.writer(f_csv)
+                                writer.writerow([filename, f"ERROR: Failed to describe image. {err_msg}"])
+                            success = True # Stop retrying since it's a different error
+            
+            except Exception as e:
+                print(f" [FAILED] (Connection/Read Error: {str(e)})")
+                with open(output_csv, mode='a', newline='', encoding='utf-8') as f_csv:
+                    writer = csv.writer(f_csv)
+                    writer.writerow([filename, f"ERROR: Connection/Read error. {str(e)}"])
+                success = True # Stop retrying
+
+        # Introduce a rate-limiting delay between files to respect the 5 RPM free tier limit
+        if index < len(image_files) and success:
+            time.sleep(12.0)
 
     print("-" * 60)
     print(f"[INFO] Batch summary generation complete: {success_count}/{len(image_files)} processed successfully.")
