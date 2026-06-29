@@ -1,0 +1,28 @@
+# Virtual Environment
+.venv/
+venv/
+ENV/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Secret configuration (API keys)
+.env
+
+# Generated Output files
+image_descriptions.csv
+image_descriptions.xlsx
+batch_descriptions.csv
+batch_descriptions.xlsx
+
+# Local IDE configurations
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp
