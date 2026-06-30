@@ -29,8 +29,8 @@ def check_backend_connection() -> bool:
             return True
     except requests.exceptions.RequestException:
         pass
-    print("\n[ERROR] The FastAPI backend is not running at http://127.0.0.1:8000")
-    print("[HINT] Please start the backend server first by running: uvicorn main:app --reload")
+    print("\n[ERROR] The FastAPI backend is not running at http://127.0.0.1:8001")
+    print("[HINT] Please start the backend server first by running: python main.py or uvicorn main:app --port 8001 --reload")
     return False
 
 def get_image_mime_type(filename: str) -> str:

@@ -7,6 +7,7 @@ import os
 import re
 import pandas as pd
 from PIL import Image
+import streamlit.components.v1 as components
 
 # Ensure stdout and stderr use UTF-8 encoding on Windows to prevent 'charmap' errors
 if hasattr(sys.stdout, "reconfigure"):
@@ -22,25 +23,45 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
+# Prevent browser translation from duplicating text and breaking React/Streamlit layout
+components.html(
+    """
+    <script>
+        const doc = window.parent.document;
+        // Disable translation globally on the parent document
+        doc.documentElement.setAttribute('translate', 'no');
+        doc.documentElement.classList.add('notranslate');
+        
+        // Add meta tag to head if not present
+        if (!doc.querySelector('meta[name="google"]')) {
+            const meta = doc.createElement('meta');
+            meta.name = 'google';
+            meta.content = 'notranslate';
+            doc.head.appendChild(meta);
+        }
+    </script>
+    """,
+    height=0,
+    width=0
+)
+
 # Backend URL configuration
 BACKEND_URL = "http://127.0.0.1:8001"
 
-# Inject Custom CSS for High Contrast Dark Theme (Crisp White Text on Dark Background)
+# Inject Custom CSS for Font Family and Card Components
 st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap');
 
-/* Main Container Font & Background Override (High Contrast Dark Background) */
-html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
+/* Apply font family globally via inheritance */
+html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"], [data-testid="stSidebar"] {
     font-family: 'Outfit', sans-serif;
-    background-color: #0E0F12 !important;
-    color: #FFFFFF !important;
 }
 
-/* Header Container */
+/* Custom Title Card styling */
 .title-card {
-    background-color: #16181D;
-    border: 1px solid #2D3139;
+    background-color: #1E293B;
+    border: 1px solid #334155;
     border-radius: 12px;
     padding: 2rem;
     margin-bottom: 2rem;
@@ -49,7 +70,7 @@ html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
 }
 
 .title-text {
-    color: #FFFFFF;
+    color: #F8FAFC !important;
     font-weight: 800;
     font-size: 2.75rem;
     margin-bottom: 0.5rem;
@@ -57,35 +78,24 @@ html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
 }
 
 .subtitle {
-    color: #A0AEC0;
+    color: #94A3B8;
     font-size: 1.15rem;
     font-weight: 400;
 }
 
-/* Sidebar Custom Styling */
-[data-testid="stSidebar"] {
-    background-color: #0A0B0D !important;
-    border-right: 1px solid #2D3139;
-}
-
-/* Sidebar labels and text */
-[data-testid="stSidebar"] .stMarkdown, [data-testid="stSidebar"] p, [data-testid="stSidebar"] h3 {
-    color: #FFFFFF !important;
-}
-
-/* Card Styling for Results (High Legibility white text on solid dark card) */
+/* Custom Card Styling for Result Summary Blocks */
 .report-card {
-    background-color: #16181D;
-    border: 1px solid #2D3139;
+    background-color: #1E293B;
+    border: 1px solid #334155;
     border-radius: 10px;
     padding: 1.75rem;
     margin-top: 1rem;
-    color: #FFFFFF !important;
+    color: #F8FAFC !important;
     font-size: 1.15rem;
     line-height: 1.6;
 }
 
-/* Custom Status Indicator */
+/* Custom Status Indicator Pills */
 .status-pill {
     padding: 0.3rem 0.8rem;
     border-radius: 9999px;
@@ -102,33 +112,6 @@ html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
     background-color: rgba(239, 68, 68, 0.15);
     color: #EF4444;
     border: 1px solid #EF4444;
-}
-
-/* Input elements high contrast labels */
-.stMarkdown h3, label {
-    color: #FFFFFF !important;
-}
-
-/* Custom Button & Download Button Styling to prevent hidden text */
-div[data-testid="stButton"] button, div[data-testid="stDownloadButton"] button {
-    background-color: #1E293B !important;
-    color: #FFFFFF !important;
-    border: 1px solid #3B82F6 !important;
-    border-radius: 8px !important;
-    padding: 0.5rem 1rem !important;
-    font-weight: 600 !important;
-    transition: all 0.3s ease !important;
-}
-
-div[data-testid="stButton"] button:hover, div[data-testid="stDownloadButton"] button:hover {
-    background-color: #3B82F6 !important;
-    color: #FFFFFF !important;
-    border-color: #60A5FA !important;
-}
-
-/* Force inner text/paragraph color to white */
-div[data-testid="stButton"] button p, div[data-testid="stDownloadButton"] button p {
-    color: #FFFFFF !important;
 }
 </style>
 """, unsafe_allow_html=True)
@@ -173,8 +156,8 @@ with st.sidebar:
             f'<div class="status-pill status-offline">● Backend Offline</div>', 
             unsafe_allow_html=True
         )
-        st.error("Cannot connect to FastAPI backend on http://127.0.0.1:8000")
-        st.info("Start the backend server using:\n`python main.py` or `uvicorn main:app --reload`")
+        st.error("Cannot connect to FastAPI backend on http://127.0.0.1:8001")
+        st.info("Start the backend server using:\n`python main.py` or `uvicorn main:app --port 8001 --reload`")
         
     selected_model = ""  # Default backend model will be used
     
@@ -325,7 +308,7 @@ with tab1:
                                     f"{BACKEND_URL}/describe",
                                     files=files,
                                     data=data,
-                                    timeout=60
+                                    timeout=120
                                 )
                                 
                                 if response.status_code == 200:
@@ -439,7 +422,7 @@ with tab2:
                                 f"{BACKEND_URL}/describe",
                                 files=files,
                                 data=data,
-                                timeout=60
+                                timeout=120
                             )
                             
                             if response.status_code == 200:
@@ -670,7 +653,7 @@ with tab3:
                         response = requests.post(
                             f"{BACKEND_URL}/evaluate",
                             json=payload,
-                            timeout=60
+                            timeout=120
                         )
                         
                         if response.status_code == 200:

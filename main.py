@@ -45,7 +45,7 @@ async def root():
 @app.get("/health", response_model=HealthResponse, tags=["General"])
 async def health():
     api_key_exists = bool(os.getenv("GEMINI_API_KEY"))
-    model = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
+    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
     return HealthResponse(
         status="healthy",
         gemini_configured=api_key_exists,

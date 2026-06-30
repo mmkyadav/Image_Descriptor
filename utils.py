@@ -54,9 +54,8 @@ def describe_image(image_bytes: bytes, mime_type: str, user_prompt: str = "", mo
     # Configure on-the-fly to handle dynamic API key changes (e.g. if updated in .env)
     genai.configure(api_key=current_key)
     
-    # Get model name from parameter, environment, or default to gemini-2.5-flash
-    if not model_name:
-        model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    # Enforce using solely gemini-2.5-flash for image description
+    model_name = "gemini-2.5-flash"
         
     max_retries = 4
     base_wait = 12.0
@@ -176,7 +175,7 @@ def evaluate_description(ground_truth: str, generated: str, model_name: str = No
                 "https://openrouter.ai/api/v1/chat/completions",
                 headers=headers,
                 json=payload,
-                timeout=60
+                timeout=30
             )
             
             if response.status_code == 200:
